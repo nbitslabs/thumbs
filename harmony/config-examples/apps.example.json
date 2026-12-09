@@ -1,0 +1,13 @@
+{
+  "apps": [
+    { "names": ["Settings", "设置"], "bundle": "com.huawei.hmos.settings" },
+    { "names": ["WeChat", "微信"], "bundle": "com.tencent.wechat" },
+    { "names": ["Meituan", "美团"], "bundle": "com.sankuai.hmeituan" },
+    { "names": ["Dianping", "大众点评"], "bundle": "com.sankuai.dianping" },
+    { "names": ["Xiaohongshu", "小红书"], "bundle": "com.xingin.xhs_hos" },
+    { "names": ["Ctrip", "携程"], "bundle": "com.ctrip.harmonynext" },
+    { "names": ["Taobao", "淘宝"], "bundle": "com.taobao.taobao4hmos" },
+    { "names": ["Baidu Maps", "百度地图"], "bundle": "com.baidu.hmmap" },
+    { "names": ["Xianyu", "闲鱼"], "bundle": "com.taobao.idlefish4ohos" }
+  ]
+}
