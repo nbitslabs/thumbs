@@ -118,6 +118,14 @@ adb forward tcp:8765 tcp:8765   # loopback is always allowed
 
 Then create a key in the app and point a client at `http://127.0.0.1:8765/mcp`.
 
+## HarmonyOS (Huawei)
+
+Huawei phones running HarmonyOS 5+ (HarmonyOS NEXT) do not run Android APKs or third-party accessibility services. Phones on HarmonyOS 4 or earlier may still be able to run the standard Android APK above.
+
+The [`harmony/`](harmony/) directory provides a lightweight computer-side MCP server built on Node.js 24 with zero runtime dependencies. It drives a Huawei phone over Huawei's `hdc` tool using either **USB debugging** (recommended) or **Wireless debugging** — ideal for travelers and users navigating Chinese-only apps such as WeChat, Meituan, Dianping, Taobao, Xiaohongshu, Ctrip, and Baidu Maps.
+
+See [`harmony/README.md`](harmony/README.md) for the step-by-step bilingual (Chinese + English) Developer Mode, USB, and Wireless setup guide, security model, and tool reference.
+
 ## Known limitations
 
 - **Secure lock screen.** Agents can't get past a PIN, pattern or password lock (by design). `wake_screen` turns the screen on and dismisses swipe-only lock screens.
