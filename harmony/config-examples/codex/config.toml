@@ -1,0 +1,5 @@
+# Add to ~/.codex/config.toml (replace ${THUMBS_TOKEN} or keep private).
+# Replace 127.0.0.1 with your computer's Tailscale IP for remote clients.
+[mcp_servers.thumbs]
+url = "http://127.0.0.1:8765/mcp"
+http_headers = { "Authorization" = "Bearer ${THUMBS_TOKEN}" }

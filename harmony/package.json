@@ -1,0 +1,18 @@
+{
+  "name": "thumbs-harmony",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thumbs Harmony: computer-side MCP server that drives a Huawei HarmonyOS phone over hdc.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "serve": "node src/cli.ts serve",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}
