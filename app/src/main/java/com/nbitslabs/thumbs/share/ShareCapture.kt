@@ -43,11 +43,17 @@ object ShareCapture {
         return norm in SYSTEM_SHARE_SHEET_PACKAGES
     }
 
-    /** Extracts unique http(s) URLs from [text], stripping trailing sentence/wrapper punctuation. */
-    fun extractUrls(text: String): List<String> {
+    /**
+     * Extracts unique http(s) URLs from [text], stripping trailing sentence/wrapper punctuation.
+     * When [ignoreTruncated] is true (default), skips URLs containing Unicode ellipsis (`…`),
+     * which Android TextViews and UiTree truncation insert into cut-off preview URLs.
+     */
+    fun extractUrls(text: String, ignoreTruncated: Boolean = true): List<String> {
         if (text.isBlank()) return emptyList()
         return URL_REGEX.findAll(text)
-            .map { trimTrailingPunctuation(it.value) }
+            .map { it.value }
+            .filter { raw -> !ignoreTruncated || '\u2026' !in raw }
+            .map { trimTrailingPunctuation(it) }
             .filter { url ->
                 val rest = url.substringAfter("://", "")
                 rest.isNotEmpty() && rest.any { it.isLetterOrDigit() }

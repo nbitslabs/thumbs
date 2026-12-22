@@ -36,6 +36,11 @@ class ShareCaptureTest {
         )
     }
 
+    @Test fun `extractUrls skips ellipsized preview URLs by default`() {
+        val text = "Truncated https://x.com/user/status/1899999\u2026 and middle https://example.com/\u2026/post and full https://example.com/ok."
+        assertEquals(listOf("https://example.com/ok"), ShareCapture.extractUrls(text))
+    }
+
     @Test fun `findNewSharedItem returns newest unseen item or null`() {
         val old1 = SharedItem(id = "id-1", receivedAt = 100L, text = "https://example.com/1", urls = listOf("https://example.com/1"))
         val old2 = SharedItem(id = "id-2", receivedAt = 200L, text = "https://example.com/2", urls = listOf("https://example.com/2"))

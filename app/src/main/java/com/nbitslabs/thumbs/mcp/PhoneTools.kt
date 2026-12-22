@@ -1469,6 +1469,9 @@ class PhoneTools(
             "power_dialog", "power",
         )
 
+        /** How long to wait in a system share chooser for "Save to Thumbs" before falling back to preview URLs. */
+        const val CHOOSER_PREVIEW_FALLBACK_DELAY_MS = 600L
+
         /** How long the screen is kept on after an agent's last look or action. */
         const val KEEP_AWAKE_MS = 120_000L
         const val BLANK_RETRY_DELAY_MS = 400L
@@ -1968,7 +1971,7 @@ class PhoneTools(
         var tappedShare = false
         var tappedIntermediate = false
         var tappedThumbs = false
-        var waitedForDirectInChooser = false
+        var chooserFirstSeenAt: Long? = null
         var capturedItem: SharedItem? = null
         var chooserPreviewUrls: List<String> = emptyList()
         var inAppFallbackUrls: List<String> = emptyList()
@@ -1995,6 +1998,7 @@ class PhoneTools(
 
                 // Extract preview/fallback URLs BEFORE locating directNode so we don't walk the tree between finding and clicking it.
                 if (inSystemChooser) {
+                    if (chooserFirstSeenAt == null) chooserFirstSeenAt = SystemClock.uptimeMillis()
                     val urls = extractSharePreviewUrls(svc, beforeUrls, inChooser = true)
                     if (urls.isNotEmpty()) chooserPreviewUrls = urls
                 } else if (tappedIntermediate && inOriginApp) {
@@ -2073,14 +2077,13 @@ class PhoneTools(
                     }
                 }
 
-                // Only break early on URLs from a verified system chooser; keep in-app URLs strictly as timeout fallback.
+                // Only break early on URLs from a verified system chooser after giving IntentResolver
+                // enough time to finish loading "Save to Thumbs" targets asynchronously.
                 if (inSystemChooser && chooserPreviewUrls.isNotEmpty()) {
-                    if (!waitedForDirectInChooser && !tappedThumbs) {
-                        waitedForDirectInChooser = true
-                        delay(200)
-                        if (findBestShareNode(svc, directMatcher, exclude = preTapShareNodes, nodeFilter = directNodeFilter) != null) {
-                            continue
-                        }
+                    val seenAt = chooserFirstSeenAt ?: SystemClock.uptimeMillis().also { chooserFirstSeenAt = it }
+                    if (!tappedThumbs && SystemClock.uptimeMillis() - seenAt < CHOOSER_PREVIEW_FALLBACK_DELAY_MS) {
+                        delay(150)
+                        continue
                     }
                     break
                 }
