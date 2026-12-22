@@ -2121,8 +2121,9 @@ class PhoneTools(
 
         val item = capturedItem ?: ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
         if (item != null) {
-            if (!keepInInbox) sharedInbox.delete(item.id)
-            return formatCapturedShare(svc, item, chooserPreviewUrls)
+            val urls = item.urls.ifEmpty { chooserPreviewUrls }
+            if (urls.isNotEmpty() && !keepInInbox) sharedInbox.delete(item.id)
+            return formatCapturedShare(svc, item, urls)
         }
         if (chooserPreviewUrls.isNotEmpty()) {
             return formatPreviewUrls(svc, chooserPreviewUrls)
@@ -2264,8 +2265,7 @@ class PhoneTools(
         }
     }
 
-    private fun formatCapturedShare(svc: ThumbsAccessibilityService, item: SharedItem, fallbackUrls: List<String>): ToolResult {
-        val urls = item.urls.ifEmpty { fallbackUrls }
+    private fun formatCapturedShare(svc: ThumbsAccessibilityService, item: SharedItem, urls: List<String>): ToolResult {
         if (urls.isEmpty()) {
             return ToolResult.error(
                 "Saved shared item id=${item.id} to Thumbs, but no http(s) URL was found (text: \"${clip(item.text, 160)}\").\n${header(svc)}",
