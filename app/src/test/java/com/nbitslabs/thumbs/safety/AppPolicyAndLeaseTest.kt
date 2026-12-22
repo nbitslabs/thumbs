@@ -97,7 +97,9 @@ class AppPolicyAndLeaseTest {
         assertNotNull(AppPolicy.checkToolForScope(reader, "tap"))
         assertNotNull(AppPolicy.checkToolForScope(reader, "open_app"))
         assertNotNull(AppPolicy.checkToolForScope(reader, "open_url"))
+        assertNotNull(AppPolicy.checkToolForScope(reader, "capture_share_url"))
         assertNotNull(AppPolicy.checkToolForScope(reader, "tap", Scope.CONTROL))
+        assertNotNull(AppPolicy.checkToolForScope(reader, "capture_share_url", Scope.CONTROL))
     }
 
     @Test fun `RESEARCH scope blocks high-privilege tools and allows browsing tools`() {
@@ -108,7 +110,7 @@ class AppPolicyAndLeaseTest {
             assertNotNull("Expected $blocked to be blocked with toolScope", AppPolicy.checkToolForScope(researcher, blocked, Scope.CONTROL))
         }
 
-        for (allowed in listOf("screenshot", "get_ui_tree", "tap", "scroll", "type_text", "open_app", "press_key", "capture_burst")) {
+        for (allowed in listOf("screenshot", "get_ui_tree", "tap", "scroll", "type_text", "open_app", "press_key", "capture_burst", "capture_share_url")) {
             assertNull("Expected $allowed to be allowed", AppPolicy.checkToolForScope(researcher, allowed))
         }
     }
@@ -143,7 +145,7 @@ class AppPolicyAndLeaseTest {
             assertNull("CONTROL keys should not be hard-blocked by research policy", AppPolicy.checkRiskyActionForResearch(controller, "Tap $label", listOf(label)))
         }
 
-        for (benign in listOf("Search", "Share", "Copy link", "Following", "")) {
+        for (benign in listOf("Search", "Share", "Copy link", "Following", "Turn on post notifications", "")) {
             assertNull("Expected '$benign' to be allowed", AppPolicy.checkRiskyActionForResearch(researcher, "Tap $benign", listOf(benign)))
         }
     }

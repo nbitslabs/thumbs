@@ -33,7 +33,7 @@ It runs entirely on the phone: an accessibility service does the seeing and touc
 | Apps | `open_app`, `open_url`, `start_intent` |
 | Notifications | `open_notification`, `notification_action` (including inline replies), `dismiss_notification` |
 | Power | `wake_screen` (`press_key lock_screen` locks) |
-| Share-to-Thumbs | `get_shared_items` (read-only), `clear_shared_items` |
+| Share-to-Thumbs | `capture_share_url`, `get_shared_items` (read-only), `clear_shared_items` |
 | Workflow recording | `start_recording`, `stop_recording`, `list_recordings` (read-only), `get_recording` (read-only), `delete_recording` |
 | Clip recording | `record_clip`, `list_clips` (read-only), `delete_clip` (MP4 download via `GET /clips/<id>` with Bearer token) |
 | Phone lease | `acquire_phone`, `release_phone` |
@@ -41,7 +41,7 @@ It runs entirely on the phone: an accessibility service does the seeing and touc
 
 Additional capabilities:
 
-- **Share-to-Thumbs.** Share links or text from any Android app via the system Share sheet (*Save to Thumbs*) into a local inbox that agents can read with `get_shared_items` (with extracted URLs).
+- **Share-to-Thumbs.** Share links or text from any Android app via the system Share sheet (*Save to Thumbs*) into a local inbox that agents can read with `get_shared_items` (with extracted URLs), or call `capture_share_url` on a Share button to capture the URL and dismiss the sheet in one step.
 - **Feed sweep (`scroll_and_collect`).** Scrolls an active social or list feed for 1–12 steps in one call, strips repetitive social UI chrome, deduplicates overlapping items across screens, and collects distinct `http(s)` URLs.
 - **Compact & full-text UI tree (`get_ui_tree`).** Defaults to 2000-character element text (`max_text_length`) so full posts aren't cut off, hides Android's floating accessibility shortcut overlay, and supports `compact: true` to fold away unlabelled containers.
 - **Native-resolution chart/element zoom (`screenshot`).** Pass `ref` or `x1,y1,x2,y2` to crop directly from the unscaled native screen bitmap (capped at 1568 px long edge) for reading dense charts, tables, and small image details.
@@ -55,7 +55,7 @@ Conventions:
 - **Element refs.** `get_ui_tree` lists elements as `[e12] Button "OK" {clickable} @left,top,right,bottom`. Refs stay valid while the element is on screen, and most tools accept `ref`, `text` or `x`/`y` as the target.
 - **Apps that hide their UI.** Some apps (WeChat, games, some Flutter/Unity apps) draw their own interface and expose nothing to accessibility. `get_ui_tree` says so, `read_screen_text` reads the screen with on-device OCR (ML Kit, Latin and Chinese, bundled in the app) and returns tappable bounds, `text` targets fall back to OCR, and `scroll` detects the end of a list by comparing screenshots.
 - **Screen.** While an agent works, the screen is kept from dimming or sleeping until 2 minutes after its last step, and a sleeping screen is woken for actions and screenshots. Both can be turned off in settings.
-- **Settling.** Control tools wait for the UI to settle, and accept `observe: "tree" | "screenshot" | "both"` to return the new state in the same call.
+- **Settling.** Control tools wait for the UI to settle, and accept `observe: "tree" | "screenshot" | "both"` (with optional `observe_compact: true` and `observe_app_only: true` for compact app-only trees) to return the new state in the same call.
 - **Directions.** For `scroll`, the direction is the content to reveal (`down` shows what's below), and it reports when the end has been reached. For `swipe`, the direction is finger motion, as a fast flick.
 
 ## Phone setup

@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.accessibility.AccessibilityWindowInfo
 import com.nbitslabs.thumbs.Settings
 import com.nbitslabs.thumbs.auth.Scope
 import com.nbitslabs.thumbs.a11y.BurstCapture
@@ -41,9 +42,12 @@ import com.nbitslabs.thumbs.safety.Confirmations
 import com.nbitslabs.thumbs.safety.PhoneLease
 import com.nbitslabs.thumbs.safety.RiskyActions
 import com.nbitslabs.thumbs.server.AccessPolicy
+import com.nbitslabs.thumbs.share.ShareCapture
 import com.nbitslabs.thumbs.share.SharedInbox
+import com.nbitslabs.thumbs.share.SharedItem
 import com.nbitslabs.thumbs.view.LiveView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -75,7 +79,7 @@ class PhoneTools(
     val instructions = """
         Thumbs controls an Android phone through its accessibility service.
 
-        Workflow: call get_ui_tree (cheap, text; pass compact=true to cut container noise) or screenshot (visual; pass ref or x1,y1,x2,y2 to zoom/crop charts or images at native resolution) to see the screen, act with tap/type_text/scroll/press_key/open_app, then verify. For fast social or list sweeps, use scroll_and_collect to scroll multiple pages and return deduplicated feed text and URLs in one call. Taps on empty space "succeed" silently, so always check the result; control tools accept observe="tree"|"screenshot"|"both" to get the new state back immediately.
+        Workflow: call get_ui_tree (cheap, text; pass compact=true to cut container noise) or screenshot (visual; pass ref or x1,y1,x2,y2 to zoom/crop charts or images at native resolution) to see the screen, act with tap/type_text/scroll/press_key/open_app, then verify. For fast social or list sweeps, use scroll_and_collect to scroll multiple pages and return deduplicated feed text and URLs in one call. Taps on empty space "succeed" silently, so always check the result; control tools accept observe="tree"|"screenshot"|"both" (with optional observe_compact=true and observe_app_only=true for compact app-only trees) to get the new state back immediately.
 
         Apps that draw their own UI (WeChat, games, some Flutter/Unity apps) show almost nothing in get_ui_tree; use screenshot or read_screen_text (OCR, with tappable bounds) there, and tap by x/y or text (text targets fall back to OCR).
 
@@ -83,7 +87,7 @@ class PhoneTools(
 
         Text: tap a field (or pass its ref to type_text) before typing. scroll direction is the content you want to reveal ("down" shows what's below); swipe direction is finger motion.
 
-        Share-to-Thumbs: the owner can share links or text from any app via Android Share → Save to Thumbs; read them with get_shared_items and clear with clear_shared_items.
+        Share-to-Thumbs: call capture_share_url on an app's Share button to open the share sheet, capture the shared URL in one step, and dismiss the sheet cleanly. The owner can also share links or text manually from any app via Android Share → Save to Thumbs; read them with get_shared_items and clear with clear_shared_items.
 
         Motion & video: use capture_burst for a multi-frame JPEG storyboard (works with any key, no extra consent). For an MP4 clip, call record_clip (requires the owner to tap "Enable clip recording" in Thumbs first; download the returned /clips/<id> URL with your Bearer token).
 
@@ -731,6 +735,18 @@ class PhoneTools(
 
         // --- Share inbox ------------------------------------------------------------------
         Tool(
+            name = "capture_share_url",
+            description = "Tap an app's Share button, capture the shared URL via Save to Thumbs or the Android share chooser preview in one step, and dismiss the share sheet.",
+            inputSchema = schema {
+                targetProps()
+                integer("timeout_ms", "Max wait in ms for share sheet and URL capture, 1500-12000 (default 5000).")
+                boolean("close_sheet", "Press back to dismiss the share sheet after capturing (default true).")
+                boolean("keep_in_inbox", "Keep the captured share item in SharedInbox instead of consuming it (default false).")
+            },
+            scope = Scope.CONTROL,
+        ) { call -> captureShareUrl(call) },
+
+        Tool(
             name = "get_shared_items",
             description = "Read items saved to Thumbs from Android's Share sheet (Share → Save to Thumbs), newest first, including extracted URLs.",
             inputSchema = schema {
@@ -999,8 +1015,11 @@ class PhoneTools(
         number("y", "Y coordinate (with x).")
     }
 
-    private fun SchemaBuilder.observeProp() =
+    private fun SchemaBuilder.observeProp() {
         string("observe", "Return the resulting state: none (default), tree, screenshot, or both.", enum = listOf("none", "tree", "screenshot", "both"))
+        boolean("observe_compact", "When observe is tree or both, fold away unlabelled containers like get_ui_tree(compact=true) (default false).")
+        boolean("observe_app_only", "When observe is tree or both, skip system windows like get_ui_tree(app_only=true) (default false).")
+    }
 
     private sealed interface Target {
         val screenPoint: PointF
@@ -1095,7 +1114,7 @@ class PhoneTools(
     ) { call ->
         if (confirmations.needsAsking(call.key, risky = false)) {
             precheckPolicy(tool.name, call)
-            val args = call.args.entries.filter { it.key != "observe" }.joinToString(", ") { (k, v) ->
+            val args = call.args.entries.filter { it.key !in OBSERVE_ARGS }.joinToString(", ") { (k, v) ->
                 "$k=${clip((v as? kotlinx.serialization.json.JsonPrimitive)?.content ?: v.toString(), 200)}"
             }
             val svc = ThumbsAccessibilityService.require()
@@ -1299,14 +1318,18 @@ class PhoneTools(
     private suspend fun finish(svc: ThumbsAccessibilityService, call: ToolCall, message: String): ToolResult {
         svc.waitForIdle(quietMs = 300, timeoutMs = 2000)
         val content = mutableListOf<Content>(Content.Text("$message\n${header(svc)}"))
+        val treeOptions = TreeOptions(
+            compact = call.bool("observe_compact") == true,
+            includeSystemWindows = call.bool("observe_app_only") != true,
+        )
         when (call.string("observe") ?: "none") {
-            "tree" -> content += Content.Text(UiTree.snapshot(svc, space()).text)
+            "tree" -> content += Content.Text(UiTree.snapshot(svc, space(), treeOptions).text)
             "screenshot" -> {
                 delay(250)
                 content += screenshotContent(svc, "jpeg", 75)
             }
             "both" -> {
-                content += Content.Text(UiTree.snapshot(svc, space()).text)
+                content += Content.Text(UiTree.snapshot(svc, space(), treeOptions).text)
                 content += screenshotContent(svc, "jpeg", 75)
             }
         }
@@ -1426,7 +1449,7 @@ class PhoneTools(
         const val IMAGE_MOVED_THRESHOLD = 2.0
 
         /** Control tools that ask for confirmation themselves, with a description of what they'll touch. */
-        val SELF_GUARDED = setOf("tap", "long_press", "double_tap", "type_text", "press_key", "element_action", "notification_action", "start_intent")
+        val SELF_GUARDED = setOf("tap", "long_press", "double_tap", "type_text", "press_key", "element_action", "notification_action", "start_intent", "capture_share_url")
 
         /** Tools that manage the cooperative lease directly and bypass auto-lease / confirmation wrappers. */
         val LEASE_TOOLS = setOf("acquire_phone", "release_phone")
@@ -1434,8 +1457,11 @@ class PhoneTools(
         /** UI control tools that operate on the foreground app and must satisfy AppPolicy.checkForegroundApp. */
         val FOREGROUND_GUARDED_TOOLS = setOf(
             "tap", "long_press", "double_tap", "swipe", "scroll", "scroll_and_collect", "drag", "pinch",
-            "element_action", "type_text", "set_clipboard", "get_clipboard",
+            "element_action", "type_text", "set_clipboard", "get_clipboard", "capture_share_url",
         )
+
+        /** Post-action observation arguments omitted from generic confirmation prompts. */
+        val OBSERVE_ARGS = setOf("observe", "observe_compact", "observe_app_only")
 
         /** System shade / power keys blocked for Scope.RESEARCH keys. */
         val RESEARCH_BLOCKED_KEYS = setOf(
@@ -1914,6 +1940,346 @@ class PhoneTools(
                     append("  actions: ").append(actions.mapIndexed { i, a -> "$i:${a.title}${if (!a.remoteInputs.isNullOrEmpty()) "(reply)" else ""}" }.joinToString(", "))
                 }
             }.trimEnd()
+        }
+        return ToolResult.text(text)
+    }
+
+    private suspend fun captureShareUrl(call: ToolCall): ToolResult {
+        val svc = ready(call)
+        val target = resolveTarget(svc, call)
+        guardTouch(svc, call, "Capture share URL via", target)
+
+        val timeoutMs = (call.int("timeout_ms") ?: 5000).coerceIn(1500, 12_000).toLong()
+        val closeSheet = call.bool("close_sheet") != false
+        val keepInInbox = call.bool("keep_in_inbox") == true
+        val beforeIds = sharedInbox.list(50).map { it.id }.toSet()
+        val originPkg = svc.currentPackage()
+        val preTapWindowIds = appWindowIds(svc)
+        val beforeUrls = ShareCapture.extractUrls(
+            UiTree.snapshot(svc, space(), TreeOptions(includeSystemWindows = false)).text,
+        ).toSet()
+        val preTapShareNodes: Set<AccessibilityNodeInfo> = buildSet {
+            findShareNodes(svc, matcher = { ShareCapture.matchDirectShareRank(it, allowBareAppName = true) })
+                .forEach { add(it.second) }
+            findShareNodes(svc, matcher = { ShareCapture.matchIntermediateShareRank(it, allowGenericMore = true) })
+                .forEach { add(it.second) }
+        }
+
+        var tappedShare = false
+        var tappedIntermediate = false
+        var tappedThumbs = false
+        var waitedForDirectInChooser = false
+        var capturedItem: SharedItem? = null
+        var chooserPreviewUrls: List<String> = emptyList()
+        var inAppFallbackUrls: List<String> = emptyList()
+
+        try {
+            tappedShare = true
+            Gestures(svc).tap(target.screenPoint)
+
+            val deadline = SystemClock.uptimeMillis() + timeoutMs
+            delay(250)
+            svc.waitForIdle(quietMs = 200, timeoutMs = minOf(800L, remainingMs(deadline)))
+
+            while (SystemClock.uptimeMillis() < deadline) {
+                val arrived = ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
+                if (arrived != null) {
+                    capturedItem = arrived
+                    break
+                }
+
+                val curPkg = svc.currentPackage()
+                val inSystemChooser = ShareCapture.isSystemShareSheetPackage(curPkg) && curPkg != originPkg
+                val hasNewAppWindow = preTapWindowIds.isNotEmpty() && appWindowIds(svc).any { it !in preTapWindowIds }
+
+                // Extract preview/fallback URLs BEFORE locating directNode so we don't walk the tree between finding and clicking it.
+                if (inSystemChooser) {
+                    val urls = extractSharePreviewUrls(svc, beforeUrls, inChooser = true)
+                    if (urls.isNotEmpty()) chooserPreviewUrls = urls
+                } else if (tappedIntermediate && curPkg == originPkg) {
+                    val urls = extractSharePreviewUrls(svc, beforeUrls, inChooser = false)
+                    if (urls.isNotEmpty()) inAppFallbackUrls = urls
+                }
+
+                val directMatcher: (String?) -> Int? = {
+                    ShareCapture.matchDirectShareRank(it, allowBareAppName = inSystemChooser)
+                }
+                val directNode = if (!tappedThumbs) {
+                    findBestShareNode(svc, directMatcher, exclude = preTapShareNodes)
+                } else {
+                    null
+                }
+                if (directNode != null) {
+                    if (tapShareNode(svc, directNode, directMatcher)) {
+                        tappedThumbs = true
+                        val inboxDeadline = minOf(deadline, SystemClock.uptimeMillis() + 2500L)
+                        while (SystemClock.uptimeMillis() < inboxDeadline) {
+                            val item = ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
+                            if (item != null) {
+                                capturedItem = item
+                                break
+                            }
+                            delay(120)
+                        }
+                        if (capturedItem == null) {
+                            capturedItem = ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
+                        }
+                        break
+                    }
+                    delay(120)
+                    continue
+                }
+
+                if (!inSystemChooser && !tappedIntermediate && !tappedThumbs) {
+                    val specificMatcher: (String?) -> Int? = {
+                        ShareCapture.matchIntermediateShareRank(it, allowGenericMore = false)
+                    }
+                    val specificNode = findBestShareNode(svc, specificMatcher, exclude = preTapShareNodes)
+                    val genericMatcher: (String?) -> Int? = {
+                        ShareCapture.matchIntermediateShareRank(it, allowGenericMore = true)
+                    }
+                    val intermediatePair: Pair<AccessibilityNodeInfo, (String?) -> Int?>? = when {
+                        specificNode != null -> specificNode to specificMatcher
+                        hasNewAppWindow -> findBestShareNode(
+                            svc,
+                            genericMatcher,
+                            exclude = preTapShareNodes,
+                            nodeFilter = { it.windowId !in preTapWindowIds },
+                        )?.let { it to genericMatcher }
+                        else -> null
+                    }
+                    if (intermediatePair != null) {
+                        val (intermediateNode, intermediateMatcher) = intermediatePair
+                        if (tapShareNode(svc, intermediateNode, intermediateMatcher)) {
+                            tappedIntermediate = true
+                            delay(300)
+                            svc.waitForIdle(quietMs = 200, timeoutMs = minOf(1000L, remainingMs(deadline)))
+                        } else {
+                            delay(120)
+                        }
+                        continue
+                    }
+                }
+
+                // Only break early on URLs from a verified system chooser; keep in-app URLs strictly as timeout fallback.
+                if (inSystemChooser && chooserPreviewUrls.isNotEmpty()) {
+                    if (!waitedForDirectInChooser && !tappedThumbs) {
+                        waitedForDirectInChooser = true
+                        delay(200)
+                        if (findBestShareNode(svc, directMatcher, exclude = preTapShareNodes) != null) {
+                            continue
+                        }
+                    }
+                    break
+                }
+
+                delay(150)
+            }
+
+            if (capturedItem == null) {
+                capturedItem = ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
+            }
+            if (capturedItem == null && chooserPreviewUrls.isEmpty()) {
+                val finalPkg = svc.currentPackage()
+                val finalInChooser = ShareCapture.isSystemShareSheetPackage(finalPkg) && finalPkg != originPkg
+                if (finalInChooser) {
+                    chooserPreviewUrls = extractSharePreviewUrls(svc, beforeUrls, inChooser = true)
+                } else if (inAppFallbackUrls.isEmpty() && tappedIntermediate && finalPkg == originPkg) {
+                    inAppFallbackUrls = extractSharePreviewUrls(svc, beforeUrls, inChooser = false)
+                }
+            }
+        } finally {
+            if (closeSheet && tappedShare) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        dismissShareSheetIfOpen(
+                            svc = svc,
+                            originPkg = originPkg,
+                            preTapWindowIds = preTapWindowIds,
+                            preTapShareNodes = preTapShareNodes,
+                            tappedThumbs = tappedThumbs,
+                        )
+                    }
+                }
+            }
+        }
+
+        val item = capturedItem ?: ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
+        if (item != null) {
+            if (!keepInInbox) sharedInbox.delete(item.id)
+            return formatCapturedShare(svc, item, chooserPreviewUrls)
+        }
+        if (chooserPreviewUrls.isNotEmpty()) {
+            return formatPreviewUrls(svc, chooserPreviewUrls)
+        }
+        if (inAppFallbackUrls.isNotEmpty()) {
+            return formatInAppFallbackUrls(svc, inAppFallbackUrls)
+        }
+        return ToolResult.error(
+            "Timed out after ${timeoutMs}ms waiting to capture a shared URL from ${target.label}.\n${header(svc)}",
+        )
+    }
+
+    private fun remainingMs(deadline: Long): Long = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+
+    private fun appWindowIds(svc: ThumbsAccessibilityService): Set<Int> =
+        svc.orderedWindows()
+            .filter { w ->
+                w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    w.root?.packageName?.toString() != svc.packageName
+            }
+            .map { it.id }
+            .toSet()
+
+    private fun nodeLabels(node: AccessibilityNodeInfo): List<String> = listOfNotNull(
+        node.text?.toString()?.takeUnless { node.isShowingHintText },
+        node.contentDescription?.toString(),
+    )
+
+    private fun nodeMatchesShareMatcher(node: AccessibilityNodeInfo, matcher: (String?) -> Int?): Boolean =
+        nodeLabels(node).any { matcher(it) != null }
+
+    private fun findShareNodes(
+        svc: ThumbsAccessibilityService,
+        matcher: (String?) -> Int?,
+        nodeFilter: (AccessibilityNodeInfo) -> Boolean = { true },
+    ): List<Pair<Int, AccessibilityNodeInfo>> =
+        UiTree.allNodes(svc)
+            .mapNotNull { node ->
+                val bestRank = nodeLabels(node).mapNotNull(matcher).minOrNull() ?: return@mapNotNull null
+                if (!nodeFilter(node)) return@mapNotNull null
+                if (UiTree.clickableAncestor(node) == null) return@mapNotNull null
+                bestRank to node
+            }
+            .sortedBy { it.first }
+            .toList()
+
+    private fun findBestShareNode(
+        svc: ThumbsAccessibilityService,
+        matcher: (String?) -> Int?,
+        exclude: Set<AccessibilityNodeInfo> = emptySet(),
+        nodeFilter: (AccessibilityNodeInfo) -> Boolean = { true },
+    ): AccessibilityNodeInfo? =
+        findShareNodes(svc, matcher, nodeFilter)
+            .firstOrNull { (_, node) -> node !in exclude }
+            ?.second
+
+    /**
+     * Clicks a share-sheet node safely without tapping stale coordinates while a sheet animates:
+     * refreshes and re-verifies the label, prefers accessibility `ACTION_CLICK`, and only falls
+     * back to a touch gesture when two consecutive refreshed bounds reads match identically.
+     */
+    private suspend fun tapShareNode(
+        svc: ThumbsAccessibilityService,
+        node: AccessibilityNodeInfo,
+        matcher: (String?) -> Int?,
+    ): Boolean {
+        if (!node.refresh() || !node.isVisibleToUser || !nodeMatchesShareMatcher(node, matcher)) return false
+        val clickable = UiTree.clickableAncestor(node) ?: node
+        if (clickable !== node && !clickable.refresh()) return false
+        if (!node.refresh() || !node.isVisibleToUser || !nodeMatchesShareMatcher(node, matcher)) return false
+        if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+
+        if (!node.refresh() || !node.isVisibleToUser || !nodeMatchesShareMatcher(node, matcher)) return false
+        val firstBounds = boundsOf(node)
+        if (firstBounds.isEmpty) return false
+        delay(80)
+        if (!node.refresh() || !node.isVisibleToUser || !nodeMatchesShareMatcher(node, matcher)) return false
+        val secondBounds = boundsOf(node)
+        if (secondBounds.isEmpty || secondBounds != firstBounds) return false
+
+        val sp = space()
+        val visible = Rect(secondBounds)
+        if (!visible.intersect(0, 0, sp.screenWidth, sp.screenHeight)) return false
+        Gestures(svc).tap(PointF(visible.exactCenterX(), visible.exactCenterY()))
+        return true
+    }
+
+    private fun extractSharePreviewUrls(
+        svc: ThumbsAccessibilityService,
+        beforeUrls: Set<String>,
+        inChooser: Boolean,
+    ): List<String> {
+        val snap = UiTree.snapshot(svc, space(), TreeOptions(includeSystemWindows = false))
+        return ShareCapture.extractSharePreviewUrls(
+            snapshotText = snap.text,
+            beforeUrls = beforeUrls,
+            inChooserWindow = inChooser,
+        )
+    }
+
+    private suspend fun dismissShareSheetIfOpen(
+        svc: ThumbsAccessibilityService,
+        originPkg: String?,
+        preTapWindowIds: Set<Int>,
+        preTapShareNodes: Set<AccessibilityNodeInfo>,
+        tappedThumbs: Boolean,
+    ) {
+        if (tappedThumbs) {
+            val settleDeadline = SystemClock.uptimeMillis() + 800L
+            delay(200)
+            while (svc.currentPackage() == context.packageName && SystemClock.uptimeMillis() < settleDeadline) {
+                delay(100)
+            }
+            svc.waitForIdle(quietMs = 150, timeoutMs = 500)
+        } else {
+            // Give any share sheet that was just triggered a brief beat to appear before checking dismissal.
+            delay(200)
+            svc.waitForIdle(quietMs = 150, timeoutMs = 400)
+        }
+        repeat(2) {
+            val curPkg = svc.currentPackage()
+            val inChooser = ShareCapture.isSystemShareSheetPackage(curPkg) && curPkg != originPkg
+            val hasNewAppWindow = preTapWindowIds.isNotEmpty() && appWindowIds(svc).any { it !in preTapWindowIds }
+            val nonGenericShareControlsVisible =
+                findBestShareNode(
+                    svc,
+                    { ShareCapture.matchDirectShareRank(it, allowBareAppName = inChooser) },
+                    exclude = preTapShareNodes,
+                ) != null ||
+                    findBestShareNode(
+                        svc,
+                        { ShareCapture.matchIntermediateShareRank(it, allowGenericMore = false) },
+                        exclude = preTapShareNodes,
+                    ) != null
+            if (!inChooser && !hasNewAppWindow && !nonGenericShareControlsVisible) return
+            if (!svc.global(AccessibilityService.GLOBAL_ACTION_BACK)) return
+            delay(250)
+            svc.waitForIdle(quietMs = 150, timeoutMs = 700)
+        }
+    }
+
+    private fun formatCapturedShare(svc: ThumbsAccessibilityService, item: SharedItem, fallbackUrls: List<String>): ToolResult {
+        val urls = item.urls.ifEmpty { fallbackUrls }
+        if (urls.isEmpty()) {
+            return ToolResult.error(
+                "Saved shared item id=${item.id} to Thumbs, but no http(s) URL was found (text: \"${clip(item.text, 160)}\").\n${header(svc)}",
+            )
+        }
+        val text = buildString {
+            append("Captured ${urls.size} URL(s) via Save to Thumbs (id=${item.id}):\n")
+            urls.forEach { append("- ").append(it).append('\n') }
+            item.sourceApp?.let { append("source: ").append(it).append('\n') }
+            item.subject?.let { append("subject: ").append(clip(it, 200)).append('\n') }
+            append(header(svc))
+        }
+        return ToolResult.text(text)
+    }
+
+    private fun formatPreviewUrls(svc: ThumbsAccessibilityService, urls: List<String>): ToolResult {
+        val text = buildString {
+            append("Captured ${urls.size} URL(s) from share chooser preview:\n")
+            urls.forEach { append("- ").append(it).append('\n') }
+            append(header(svc))
+        }
+        return ToolResult.text(text)
+    }
+
+    private fun formatInAppFallbackUrls(svc: ThumbsAccessibilityService, urls: List<String>): ToolResult {
+        val text = buildString {
+            append("Captured ${urls.size} fallback URL(s) from in-app share view (unverified):\n")
+            urls.forEach { append("- ").append(it).append('\n') }
+            append(header(svc))
         }
         return ToolResult.text(text)
     }
