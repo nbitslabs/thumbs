@@ -89,6 +89,8 @@ class ShareCaptureTest {
             assertEquals(0, ShareCapture.matchDirectShareRank("  save   to   thumbs  ", allowBareAppName = allowBare))
             assertEquals(0, ShareCapture.matchDirectShareRank("Save to Thumbs, Thumbs", allowBareAppName = allowBare))
             assertEquals(0, ShareCapture.matchDirectShareRank("Thumbs, Save to Thumbs", allowBareAppName = allowBare))
+            assertEquals(0, ShareCapture.matchDirectShareRank("Save to Thumbs Thumbs", allowBareAppName = allowBare))
+            assertEquals(0, ShareCapture.matchDirectShareRank("Thumbs Save to Thumbs", allowBareAppName = allowBare))
             assertTrue(ShareCapture.isDirectShareLabel("Save to Thumbs", allowBareAppName = allowBare))
         }
 
@@ -108,6 +110,10 @@ class ShareCaptureTest {
             "Thumbs up",
             "Thumbs remote control",
             "Tap Save to Thumbs here",
+            "Delete Save to Thumbs",
+            "Save to Thumbs is broken",
+            "Save to Thumbs, delete",
+            "How to Save to Thumbs",
             "A long sentence describing Save to Thumbs for sharing links across Android devices",
         )) {
             assertNull("Expected '$unrelated' not to match direct share target", ShareCapture.matchDirectShareRank(unrelated, allowBareAppName = true))

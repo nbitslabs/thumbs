@@ -28,6 +28,12 @@ object ShareCapture {
     )
 
     private const val MAX_TARGET_LABEL_LENGTH = 48
+    private val DIRECT_COMPOSITE_LABELS: Set<String> = setOf(
+        "save to thumbs, thumbs",
+        "thumbs, save to thumbs",
+        "save to thumbs thumbs",
+        "thumbs save to thumbs",
+    )
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val URL_REGEX = Regex("https?://[^\\s<>\"\u201c\u201d]+", RegexOption.IGNORE_CASE)
 
@@ -70,9 +76,7 @@ object ShareCapture {
         val norm = normalizeLabel(label)
         if (norm.isEmpty() || norm.length > MAX_TARGET_LABEL_LENGTH) return null
         return when {
-            norm == "save to thumbs" -> 0
-            norm.startsWith("save to thumbs,") || norm.startsWith("save to thumbs ") ||
-                norm.endsWith(", save to thumbs") || norm.endsWith(" save to thumbs") -> 0
+            norm == "save to thumbs" || norm in DIRECT_COMPOSITE_LABELS -> 0
             allowBareAppName && norm == "thumbs" -> 1
             else -> null
         }
