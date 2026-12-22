@@ -202,5 +202,27 @@ class ShareCaptureTest {
             listOf("https://example.com/direct"),
             ShareCapture.extractSharePreviewUrls("Shared link: https://example.com/direct.", inChooserWindow = true),
         )
+
+        // If the chooser already closed before snapshot ran, inChooserWindow=true must not leak origin app URLs
+        val staleAppSnapshot = """
+            ## window app app=com.twitter.android active focused
+              [e1] TextView "https://background.example.com/feed-item" @20,100,680,200
+        """.trimIndent()
+        assertEquals(
+            emptyList<String>(),
+            ShareCapture.extractSharePreviewUrls(staleAppSnapshot, inChooserWindow = true),
+        )
+
+        // If another app window (e.g. PiP) sits above the system chooser, still isolate the chooser window
+        val pipOverChooserSnapshot = """
+            ## window app app=com.google.android.youtube
+              [e1] TextView "https://youtube.com/pip-overlay" @400,100,680,300
+            ## window app app=com.android.intentresolver title="Share" active focused
+              [e2] TextView "https://x.com/dev/status/999" @40,900,660,960
+        """.trimIndent()
+        assertEquals(
+            listOf("https://x.com/dev/status/999"),
+            ShareCapture.extractSharePreviewUrls(pipOverChooserSnapshot, inChooserWindow = true),
+        )
     }
 }

@@ -35,6 +35,7 @@ object ShareCapture {
         "thumbs save to thumbs",
     )
     private val WHITESPACE_REGEX = Regex("\\s+")
+    private val WINDOW_APP_REGEX = Regex("\\bapp=([^\\s]+)")
     private val URL_REGEX = Regex("https?://[^\\s<>\"\u201c\u201d]+", RegexOption.IGNORE_CASE)
 
     /** True when [packageName] is a verified Android system share chooser / resolver package. */
@@ -132,18 +133,40 @@ object ShareCapture {
     }
 
     /**
+     * Returns only the verified system chooser window section from a `UiTree.snapshot` dump,
+     * or `null` when window headers are present and none belong to a system share sheet package.
+     * If no window headers are present, returns [snapshotText] unchanged.
+     */
+    fun chooserWindowSection(snapshotText: String): String? {
+        val lines = snapshotText.lineSequence().toList()
+        val headers = lines.indices.filter { lines[it].startsWith("## window ") }
+        if (headers.isEmpty()) return snapshotText
+        val chosenIdx = headers.firstOrNull { i ->
+            val h = lines[i]
+            if (!h.startsWith("## window app") || h.contains("(hidden:")) return@firstOrNull false
+            val pkg = WINDOW_APP_REGEX.find(h)?.groupValues?.get(1)
+            isSystemShareSheetPackage(pkg)
+        } ?: return null
+        val nextHeader = headers.firstOrNull { it > chosenIdx } ?: lines.size
+        return lines.subList(chosenIdx, nextHeader).joinToString("\n")
+    }
+
+    /**
      * Extracts candidate shared URL(s) from a `UiTree.snapshot` dump.
-     * When [inChooserWindow] is true, returns all URLs from the top-most chooser window;
-     * otherwise excludes [beforeUrls] that were already visible prior to opening the share sheet.
+     * When [inChooserWindow] is true, verifies a system share sheet window is present in the
+     * snapshot and returns all URLs from that window; otherwise excludes [beforeUrls] that were
+     * already visible prior to opening the share sheet.
      */
     fun extractSharePreviewUrls(
         snapshotText: String,
         beforeUrls: Set<String> = emptySet(),
         inChooserWindow: Boolean = true,
     ): List<String> {
-        val topUrls = extractUrls(topWindowSection(snapshotText))
-        if (inChooserWindow) return topUrls
-        return topUrls.filterNot { it in beforeUrls }
+        if (inChooserWindow) {
+            val section = chooserWindowSection(snapshotText) ?: return emptyList()
+            return extractUrls(section)
+        }
+        return extractUrls(topWindowSection(snapshotText)).filterNot { it in beforeUrls }
     }
 
     private fun normalizeLabel(label: String?): String =
