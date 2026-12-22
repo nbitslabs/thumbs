@@ -1472,6 +1472,9 @@ class PhoneTools(
         /** How long to wait in a system share chooser for "Save to Thumbs" before falling back to preview URLs. */
         const val CHOOSER_PREVIEW_FALLBACK_DELAY_MS = 600L
 
+        /** Minimum wait for ShareReceiverActivity to persist into SharedInbox after tapping Save to Thumbs. */
+        const val POST_TAP_INBOX_GRACE_MS = 1000L
+
         /** How long the screen is kept on after an agent's last look or action. */
         const val KEEP_AWAKE_MS = 120_000L
         const val BLANK_RETRY_DELAY_MS = 400L
@@ -2022,7 +2025,8 @@ class PhoneTools(
                 if (directNode != null) {
                     if (tapShareNode(svc, directNode, directMatcher)) {
                         tappedThumbs = true
-                        val inboxDeadline = minOf(deadline, SystemClock.uptimeMillis() + 2500L)
+                        val now = SystemClock.uptimeMillis()
+                        val inboxDeadline = maxOf(minOf(deadline, now + 2500L), now + POST_TAP_INBOX_GRACE_MS)
                         while (SystemClock.uptimeMillis() < inboxDeadline) {
                             val item = ShareCapture.findNewSharedItem(beforeIds, sharedInbox.list(10))
                             if (item != null) {
