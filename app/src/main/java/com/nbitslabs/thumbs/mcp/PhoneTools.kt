@@ -1990,13 +1990,14 @@ class PhoneTools(
 
                 val curPkg = svc.currentPackage()
                 val inSystemChooser = ShareCapture.isSystemShareSheetPackage(curPkg) && curPkg != originPkg
+                val inOriginApp = originPkg != null && curPkg == originPkg
                 val hasNewAppWindow = preTapWindowIds.isNotEmpty() && appWindowIds(svc).any { it !in preTapWindowIds }
 
                 // Extract preview/fallback URLs BEFORE locating directNode so we don't walk the tree between finding and clicking it.
                 if (inSystemChooser) {
                     val urls = extractSharePreviewUrls(svc, beforeUrls, inChooser = true)
                     if (urls.isNotEmpty()) chooserPreviewUrls = urls
-                } else if (tappedIntermediate && curPkg == originPkg) {
+                } else if (tappedIntermediate && inOriginApp) {
                     val urls = extractSharePreviewUrls(svc, beforeUrls, inChooser = false)
                     if (urls.isNotEmpty()) inAppFallbackUrls = urls
                 }
@@ -2004,8 +2005,13 @@ class PhoneTools(
                 val directMatcher: (String?) -> Int? = {
                     ShareCapture.matchDirectShareRank(it, allowBareAppName = inSystemChooser)
                 }
-                val directNode = if (!tappedThumbs) {
-                    findBestShareNode(svc, directMatcher, exclude = preTapShareNodes)
+                val directNodeFilter: (AccessibilityNodeInfo) -> Boolean = { node ->
+                    val pkg = node.packageName?.toString()
+                    if (inSystemChooser) ShareCapture.isSystemShareSheetPackage(pkg)
+                    else inOriginApp && pkg == originPkg
+                }
+                val directNode = if (!tappedThumbs && (inSystemChooser || inOriginApp)) {
+                    findBestShareNode(svc, directMatcher, exclude = preTapShareNodes, nodeFilter = directNodeFilter)
                 } else {
                     null
                 }
@@ -2030,11 +2036,17 @@ class PhoneTools(
                     continue
                 }
 
-                if (!inSystemChooser && !tappedIntermediate && !tappedThumbs) {
+                if (!inSystemChooser && inOriginApp && !tappedIntermediate && !tappedThumbs) {
+                    val originNodeFilter: (AccessibilityNodeInfo) -> Boolean = { it.packageName?.toString() == originPkg }
                     val specificMatcher: (String?) -> Int? = {
                         ShareCapture.matchIntermediateShareRank(it, allowGenericMore = false)
                     }
-                    val specificNode = findBestShareNode(svc, specificMatcher, exclude = preTapShareNodes)
+                    val specificNode = findBestShareNode(
+                        svc,
+                        specificMatcher,
+                        exclude = preTapShareNodes,
+                        nodeFilter = originNodeFilter,
+                    )
                     val genericMatcher: (String?) -> Int? = {
                         ShareCapture.matchIntermediateShareRank(it, allowGenericMore = true)
                     }
@@ -2044,7 +2056,7 @@ class PhoneTools(
                             svc,
                             genericMatcher,
                             exclude = preTapShareNodes,
-                            nodeFilter = { it.windowId !in preTapWindowIds },
+                            nodeFilter = { originNodeFilter(it) && it.windowId !in preTapWindowIds },
                         )?.let { it to genericMatcher }
                         else -> null
                     }
@@ -2066,7 +2078,7 @@ class PhoneTools(
                     if (!waitedForDirectInChooser && !tappedThumbs) {
                         waitedForDirectInChooser = true
                         delay(200)
-                        if (findBestShareNode(svc, directMatcher, exclude = preTapShareNodes) != null) {
+                        if (findBestShareNode(svc, directMatcher, exclude = preTapShareNodes, nodeFilter = directNodeFilter) != null) {
                             continue
                         }
                     }
@@ -2084,7 +2096,7 @@ class PhoneTools(
                 val finalInChooser = ShareCapture.isSystemShareSheetPackage(finalPkg) && finalPkg != originPkg
                 if (finalInChooser) {
                     chooserPreviewUrls = extractSharePreviewUrls(svc, beforeUrls, inChooser = true)
-                } else if (inAppFallbackUrls.isEmpty() && tappedIntermediate && finalPkg == originPkg) {
+                } else if (inAppFallbackUrls.isEmpty() && tappedIntermediate && originPkg != null && finalPkg == originPkg) {
                     inAppFallbackUrls = extractSharePreviewUrls(svc, beforeUrls, inChooser = false)
                 }
             }
