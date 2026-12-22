@@ -100,31 +100,8 @@ class SharedInbox(
         const val MAX_TEXT_LENGTH = 8_000
         const val MAX_SUBJECT_LENGTH = 500
         private const val MAX_SOURCE_APP_LENGTH = 200
-        private val URL_REGEX = Regex("https?://[^\\s<>\"\u201c\u201d]+", RegexOption.IGNORE_CASE)
 
         /** Extracts unique http(s) URLs, stripping trailing sentence/wrapper punctuation. */
-        fun extractUrls(text: String): List<String> {
-            if (text.isBlank()) return emptyList()
-            return URL_REGEX.findAll(text)
-                .map { trimTrailingPunctuation(it.value) }
-                .filter { it.substringAfter("://").isNotEmpty() }
-                .distinct()
-                .toList()
-        }
-
-        private fun trimTrailingPunctuation(raw: String): String {
-            var s = raw
-            while (s.isNotEmpty()) {
-                val last = s.last()
-                val strip = when (last) {
-                    '.', ',', ';', ':', '!', '?', '\'', '"', '\u2019', '\u201d', '>', ']', '}' -> true
-                    ')' -> s.count { it == ')' } > s.count { it == '(' }
-                    else -> false
-                }
-                if (!strip) break
-                s = s.dropLast(1)
-            }
-            return s
-        }
+        fun extractUrls(text: String): List<String> = ShareCapture.extractUrls(text, ignoreTruncated = false)
     }
 }
