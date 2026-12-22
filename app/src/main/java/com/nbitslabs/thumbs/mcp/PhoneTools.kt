@@ -2236,12 +2236,18 @@ class PhoneTools(
         tappedThumbs: Boolean,
     ) {
         if (tappedThumbs) {
-            val settleDeadline = SystemClock.uptimeMillis() + 800L
+            // Give ShareReceiverActivity and Android's share chooser time to auto-dismiss before
+            // deciding whether a Back press is still needed (avoids Back landing on originPkg).
+            val settleDeadline = SystemClock.uptimeMillis() + 900L
             delay(200)
-            while (svc.currentPackage() == context.packageName && SystemClock.uptimeMillis() < settleDeadline) {
+            while (SystemClock.uptimeMillis() < settleDeadline) {
+                val cur = svc.currentPackage()
+                val stillDismissing = cur == context.packageName ||
+                    (ShareCapture.isSystemShareSheetPackage(cur) && cur != originPkg)
+                if (!stillDismissing) break
                 delay(100)
             }
-            svc.waitForIdle(quietMs = 150, timeoutMs = 500)
+            svc.waitForIdle(quietMs = 150, timeoutMs = 400)
         } else {
             // Give any share sheet that was just triggered a brief beat to appear before checking dismissal.
             delay(200)
