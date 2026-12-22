@@ -28,6 +28,11 @@ object RiskyActions {
     // Labels longer than this are content (a message mentioning "send"), not a control
     private const val MAX_LABEL_LENGTH = 40
 
+    // Benign compound phrases where "post" is a noun modifier, not a publishing verb
+    private val safePhrasePatterns = listOf(
+        Regex("(?<![\\p{L}\\p{N}])post\\s+notifications?(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE),
+    )
+
     // Longest first, so the most specific phrase is reported ("pay now" rather than "pay")
     private val wordPatterns = phrases.filter { p -> p.all { it.code < 128 } }
         .sortedByDescending { it.length }
@@ -37,8 +42,9 @@ object RiskyActions {
     /** The risky phrase in [label], or null. */
     fun match(label: String?): String? {
         val text = label?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_LABEL_LENGTH } ?: return null
-        wordPatterns.firstOrNull { (_, regex) -> regex.containsMatchIn(text) }?.let { return it.first }
-        return scriptPhrases.firstOrNull { text.contains(it) }
+        val scrubbed = safePhrasePatterns.fold(text) { acc, regex -> regex.replace(acc, " ") }
+        wordPatterns.firstOrNull { (_, regex) -> regex.containsMatchIn(scrubbed) }?.let { return it.first }
+        return scriptPhrases.firstOrNull { scrubbed.contains(it) }
     }
 
     /** The first risky phrase in any of [labels], or null. */
